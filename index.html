@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Acceso</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f1f3f5;color:#000;font:16px/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+form{width:min(380px,100%);display:grid;gap:14px;background:#fff;padding:28px}
+h1{margin:0;font-size:24px;line-height:1.1}
+label{font-weight:600}
+input[type=password],input[type=text]{width:100%;height:50px;margin-top:6px;padding:0 14px;border:1.5px solid #858b92;border-radius:4px;font:inherit}
+.linea{display:flex;gap:10px;align-items:center;font-weight:400}
+.linea input{width:18px;height:18px;margin:0}
+button{height:50px;border:0;border-radius:4px;background:#000;color:#fff;font:inherit;font-weight:650;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #000;outline-offset:3px}
+p{margin:0;min-height:1.45em;color:#b3150d;font-weight:600}
+</style>
+</head>
+<body>
+<form id="f"><h1>Acceso</h1>
+<label>Contraseña<input type="password" id="c" autocomplete="current-password" autocapitalize="none" spellcheck="false" required></label>
+<label class="linea"><input type="checkbox" id="ver">Ver la contraseña</label>
+<label class="linea"><input type="checkbox" id="r">Recordarla en este dispositivo</label>
+<button id="b">Entrar</button><p id="m" role="alert"></p></form>
+<script>
+(()=>{
+const $=i=>document.getElementById(i),VUELTAS=600000,LLAVE='acceso:'+location.pathname;
+const leer=()=>{try{return localStorage.getItem(LLAVE)}catch(e){return null}};
+async function abrir(clave){
+  const r=await fetch('datos.bin',{cache:'no-cache'});if(!r.ok)throw new Error('red');
+  const d=new Uint8Array(await r.arrayBuffer()),sal=d.slice(0,16),iv=d.slice(16,32),sello=d.slice(32,64),cuerpo=d.slice(64),K=crypto.subtle;
+  const base=await K.importKey('raw',new TextEncoder().encode(clave),'PBKDF2',false,['deriveBits']);
+  const bits=new Uint8Array(await K.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:sal,iterations:VUELTAS},base,512));
+  const firma=await K.importKey('raw',bits.slice(32),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  const firmado=new Uint8Array(16+cuerpo.length);firmado.set(iv);firmado.set(cuerpo,16);
+  if(!await K.verify('HMAC',firma,sello,firmado))throw new Error('clave');
+  const llave=await K.importKey('raw',bits.slice(0,32),'AES-CBC',false,['decrypt']);
+  const claro=await K.decrypt({name:'AES-CBC',iv},llave,cuerpo);
+  return new Response(new Blob([claro]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+async function entrar(escrita,guardada){
+  const clave=escrita.toLowerCase().replace(/[^a-z0-9]/g,'');
+  $('b').disabled=true;$('b').textContent='Abriendo…';$('m').textContent='';
+  try{
+    const html=await abrir(clave);
+    if($('r').checked)try{localStorage.setItem(LLAVE,clave)}catch(e){}
+    document.open();document.write(html);document.close();
+  }catch(e){
+    if(guardada&&e.message==='clave')try{localStorage.removeItem(LLAVE)}catch(x){}
+    $('m').textContent=e.message==='clave'?(guardada?'La contraseña ha cambiado. Escribe la nueva.':'La contraseña no es correcta.'):e.message==='red'||e instanceof TypeError?'No se ha podido cargar. Comprueba la conexión y vuelve a intentarlo.':'Este navegador no puede abrirla. Actualízalo o prueba con otro.';
+    $('b').disabled=false;$('b').textContent='Entrar';$('c').focus();
+  }
+}
+$('ver').onchange=e=>{$('c').type=e.target.checked?'text':'password'};
+$('f').onsubmit=e=>{e.preventDefault();entrar($('c').value,false)};
+const g=leer();if(g){$('r').checked=true;entrar(g,true)}
+})();
+</script>
+</body>
+</html>
